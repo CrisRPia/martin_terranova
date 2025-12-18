@@ -5,7 +5,8 @@ services:
     ports:
       - "3000:3000"
     volumes:
-      - ./geodata_shared:/files:ro
-    command: /files
+      - ./geodata_shared:/geodata_shared:ro
+      - ./martin-config.yaml:/martin-config.yaml:ro
+    command: --config /martin-config.yaml
     environment:
       - RUST_LOG=martin=info
