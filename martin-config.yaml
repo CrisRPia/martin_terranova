@@ -1,0 +1,12 @@
+postgres:
+  connection_string: "postgres://postgis:p0stg1sp4ssw0rd@postgis.reto-ucu.net:50003/postgres"
+
+  auto_publish:
+    from_schemas: public
+    tables:
+      raster: true
+    functions: false
+
+pmtiles:
+  paths:
+    - ./geodata_shared/soil_health.pmtiles

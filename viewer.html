@@ -1,0 +1,203 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Integrated Farm Dashboard</title>
+
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    />
+
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/@geoman-io/leaflet-geoman-free@latest/dist/leaflet-geoman.css"
+    />
+
+    <style>
+      body {
+        margin: 0;
+        padding: 0;
+      }
+      #map {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 100%;
+      }
+
+      /* Legend Styling */
+      .info-legend {
+        background: white;
+        padding: 10px;
+        border-radius: 4px;
+        box-shadow: 0 0 10px rgba(0, 0, 0, 0.2);
+        font-family: sans-serif;
+        z-index: 1000;
+      }
+      .bar {
+        height: 10px;
+        width: 200px;
+        margin: 5px 0;
+        background: linear-gradient(to right, #d7191c, #ffffbf, #1a9641);
+      }
+      .labels {
+        display: flex;
+        justify-content: space-between;
+        width: 200px;
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="map"></div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <script>
+      L.DomEvent.fakeStop = function (e) {
+        L.DomEvent.stopPropagation(e);
+        L.DomEvent.preventDefault(e);
+      };
+    </script>
+
+    <script src="https://unpkg.com/leaflet.vectorgrid@latest/dist/Leaflet.VectorGrid.bundled.js"></script>
+
+    <script src="https://unpkg.com/@geoman-io/leaflet-geoman-free@latest/dist/leaflet-geoman.min.js"></script>
+
+    <script>
+      // --- HELPER: Generate Color from ID ---
+      function stringToColor(str) {
+        let hash = 0;
+        for (let i = 0; i < str.length; i++) {
+          hash = str.charCodeAt(i) + ((hash << 5) - hash);
+        }
+        let color = "#";
+        for (let i = 0; i < 3; i++) {
+          let value = (hash >> (i * 8)) & 0xff;
+          color += ("00" + value.toString(16)).substr(-2);
+        }
+        return color;
+      }
+
+      // --- CONFIG ---
+      const MARTIN_HOST = "http://localhost:3000";
+
+      // 1. INIT MAP
+      const map = L.map("map").setView([-32.5, -56.0], 7); // Uruguay
+
+      // 2. BASEMAP (Standard OSM)
+      const basemap = L.tileLayer(
+        "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+        {
+          attribution: "© OpenStreetMap",
+        },
+      ).addTo(map);
+
+      // --- LAYER A: RASTER (Soil Health) ---
+      // Martin serves this as PNG images
+      const soilHealthLayer = L.tileLayer(
+        `${MARTIN_HOST}/soil_health/{z}/{x}/{y}`,
+        {
+          opacity: 0.7,
+          maxNativeZoom: 18,
+          maxZoom: 24,
+          tms: false,
+        },
+      );
+
+      // --- LAYER B: VECTOR (Soil Types) ---
+      // Martin serves this as PBF (Protobuf)
+      const soilTypesLayer = L.vectorGrid.protobuf(
+        `${MARTIN_HOST}/uruguay_soils/{z}/{x}/{y}`,
+        {
+          rendererFactory: L.canvas.tile,
+          interactive: true,
+
+          // Fix for the clicking issue
+          getFeatureId: function (f) {
+            return f.properties.gid || f.properties.id || 0;
+          },
+
+          // Dynamic Styling
+          vectorTileLayerStyles: {
+            uruguay_soils: function (properties, zoom) {
+              return {
+                weight: 1,
+                color: "rgba(0,0,0,0.1)", // Very faint border
+                fillColor: stringToColor(properties.sc || "default"),
+                fillOpacity: 0.5,
+                fill: true,
+              };
+            },
+          },
+        },
+      );
+
+      // Click Event for Soil Types
+      soilTypesLayer.on("click", function (e) {
+        L.popup()
+          .setLatLng(e.latlng)
+          .setContent(
+            `
+                    <b>Soil Class:</b> ${e.layer.properties.sc}<br>
+                    <b>ID:</b> ${e.layer.properties.id}
+                `,
+          )
+          .openOn(map);
+      });
+
+      // Add to map (Vectors on top of Raster)
+      soilTypesLayer.addTo(map);
+
+      // --- LAYER C: DRAWING TOOLS (Geoman) ---
+      // Adds controls to the Left side
+      map.pm.addControls({
+        position: "topleft",
+        drawCircle: false,
+        drawMarker: false,
+        drawPolyline: false,
+        drawPolygon: true,
+        drawRectangle: true,
+        editMode: true,
+        dragMode: false,
+        cutPolygon: true,
+        removalMode: true,
+      });
+
+      // Listen for new drawings
+      map.on("pm:create", (e) => {
+        const layer = e.layer;
+        const geojson = layer.toGeoJSON();
+        console.log("NEW FARM DRAWN:", geojson);
+
+        // Example: Bind a popup to the new farm immediately
+        layer.bindPopup("My New Farm").openPopup();
+
+        // TODO: fetch('/api/save_farm', { method: 'POST', body: JSON.stringify(geojson) })
+      });
+
+      // --- UI: LAYER SWITCHER ---
+      const baseMaps = { OpenStreetMap: basemap };
+      const overlayMaps = {
+        "Soil Health (Raster)": soilHealthLayer,
+        "Soil Types (Vector)": soilTypesLayer,
+      };
+      L.control.layers(baseMaps, overlayMaps, { collapsed: false }).addTo(map);
+
+      // --- UI: LEGEND (For Raster) ---
+      const legend = L.control({ position: "bottomleft" });
+      legend.onAdd = function (map) {
+        const div = L.DomUtil.create("div", "info-legend");
+        div.innerHTML = `
+                <strong>Soil Health (NDVI)</strong>
+                <div class="bar"></div>
+                <div class="labels"><span>Low</span><span>High</span></div>
+            `;
+        return div;
+      };
+      // Only show legend if Raster layer is active? (Optional logic)
+      legend.addTo(map);
+    </script>
+  </body>
+</html>
